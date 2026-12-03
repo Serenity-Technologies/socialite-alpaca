@@ -2,6 +2,7 @@
 
 namespace SocialiteAlpaca;
 
+use GuzzleHttp\Exception\RequestException;
 use GuzzleHttp\RequestOptions;
 use InvalidArgumentException;
 use Laravel\Socialite\Two\AbstractProvider;
@@ -132,12 +133,23 @@ class AlpacaProvider extends AbstractProvider implements ProviderInterface
      */
     protected function getUserByToken($token)
     {
-        $response = $this->getHttpClient()->get($this->getAccountUrl(), [
-            RequestOptions::HEADERS => [
-                'Authorization' => 'Bearer '.$token,
-                'Accept' => 'application/json',
-            ],
-        ]);
+        try {
+            $response = $this->getHttpClient()->get($this->getAccountUrl(), [
+                RequestOptions::HEADERS => [
+                    'Authorization' => 'Bearer '.$token,
+                    'Accept' => 'application/json',
+                ],
+            ]);
+        } catch (RequestException $exception) {
+            $status = $exception->getResponse()?->getStatusCode();
+
+            // Alpaca answers "unauthorized." for invalid or expired tokens.
+            if ($status === 401 || $status === 403) {
+                throw AlpacaTokenException::rejected($status, $exception);
+            }
+
+            throw $exception;
+        }
 
         return json_decode((string) $response->getBody(), true);
     }

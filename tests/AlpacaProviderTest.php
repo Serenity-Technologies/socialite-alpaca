@@ -3,6 +3,7 @@
 namespace SocialiteAlpaca\Tests;
 
 use GuzzleHttp\Client;
+use GuzzleHttp\Exception\RequestException;
 use GuzzleHttp\Handler\MockHandler;
 use GuzzleHttp\HandlerStack;
 use GuzzleHttp\Middleware;
@@ -15,6 +16,7 @@ use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\ResponseInterface;
 use SocialiteAlpaca\AlpacaProvider;
+use SocialiteAlpaca\AlpacaTokenException;
 use SocialiteAlpaca\AlpacaUser;
 
 class AlpacaProviderTest extends TestCase
@@ -156,6 +158,45 @@ class AlpacaProviderTest extends TestCase
             'Bearer existing-token',
             $this->history[0]['request']->getHeaderLine('Authorization')
         );
+    }
+
+    public function test_it_throws_a_token_exception_when_alpaca_rejects_the_token(): void
+    {
+        $provider = $this->providerWithResponses([
+            new Response(401, ['Content-Type' => 'application/json'], '{"message":"unauthorized."}'),
+        ]);
+
+        try {
+            $provider->userFromToken('expired-token');
+            $this->fail('Expected an AlpacaTokenException to be thrown.');
+        } catch (AlpacaTokenException $exception) {
+            $this->assertSame(401, $exception->getStatusCode());
+            $this->assertStringContainsString('HTTP 401', $exception->getMessage());
+            $this->assertStringContainsString('invalid or has expired', $exception->getMessage());
+            $this->assertInstanceOf(RequestException::class, $exception->getPrevious());
+        }
+    }
+
+    public function test_it_treats_a_forbidden_account_response_as_an_invalid_token(): void
+    {
+        $provider = $this->providerWithResponses([
+            new Response(403, ['Content-Type' => 'application/json'], '{"message":"forbidden."}'),
+        ]);
+
+        $this->expectException(AlpacaTokenException::class);
+
+        $provider->userFromToken('revoked-token');
+    }
+
+    public function test_it_does_not_wrap_other_account_errors(): void
+    {
+        $provider = $this->providerWithResponses([
+            new Response(500, ['Content-Type' => 'application/json'], '{"message":"server error"}'),
+        ]);
+
+        $this->expectException(RequestException::class);
+
+        $provider->userFromToken('access-token');
     }
 
     private function provider(array $query = []): AlpacaProvider
